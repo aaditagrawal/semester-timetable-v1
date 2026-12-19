@@ -10,13 +10,15 @@ import {
   weekSchedule,
   timeSlots,
   days,
-  Day,
-  Course,
+  type Day,
+  type Course,
   courses,
+  type ElectiveOption,
+  type ElectiveType,
+  electiveGroups,
   isStudentProject,
 } from "@/lib/timetable-data";
-import { UserElectiveSelections, CustomElective } from "@/lib/hooks/use-timetable";
-import { ElectiveOption, ElectiveType, electiveGroups } from "@/lib/timetable-data";
+import type { UserElectiveSelections, CustomElective } from "@/lib/hooks/use-timetable";
 
 // Generate a unique ID for each event
 function generateUID(): string {
@@ -42,8 +44,12 @@ function formatICSDateTime(date: Date, time: string): string {
   return `${formatICSDate(date)}T${formatICSTime(time)}`;
 }
 
+export function formatICSStamp(date: Date): string {
+  return formatICSDateTime(date, "00:00");
+}
+
 // Escape special characters in ICS format
-function escapeICS(text: string): string {
+export function escapeICS(text: string): string {
   return text
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
@@ -81,7 +87,7 @@ function getElectiveOptions(
 }
 
 // Get selected elective for a type
-function getSelectedElective(
+export function getSelectedElective(
   type: ElectiveType,
   selections: UserElectiveSelections,
   customElectives: CustomElective[],
@@ -232,7 +238,7 @@ export function generateICS(
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${generateUID()}`);
-    lines.push(`DTSTAMP:${formatICSDateTime(new Date(), "00:00")}`);
+    lines.push(`DTSTAMP:${formatICSStamp(new Date())}`);
     lines.push(`DTSTART;TZID=Asia/Kolkata:${formatICSDateTime(eventDate, event.startTime)}`);
     lines.push(`DTEND;TZID=Asia/Kolkata:${formatICSDateTime(eventDate, event.endTime)}`);
     lines.push(`SUMMARY:${escapeICS(event.summary)}`);
