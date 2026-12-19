@@ -60,14 +60,9 @@ export interface TimetableExport {
 export function parseTimetableExport(jsonString: string) {
   // SAFETY: this names the expected shape only. Check each field before using it.
   const data = JSON.parse(jsonString) as TimetableExport;
-  if (data.version !== 1 && data.version !== EXPORT_VERSION) return null;
-
-  // Only OE survives from Sem VI. Walking today's baskets drops PE-1/PE-2/FC-2.
-  const selections: UserElectiveSelections = {};
-  for (const type of electiveTypes) {
-    const id = data.selections?.[type];
-    const parsedId = z.string().min(1).safeParse(id);
-    if (parsedId.success) selections[type] = parsedId.data;
+  if (data?.version !== 1 && data?.version !== EXPORT_VERSION) {
+    console.error("Unsupported export version");
+    return null;
   }
 
   const knownTypes = new Set<string>(electiveTypes);
@@ -76,6 +71,15 @@ export function parseTimetableExport(jsonString: string) {
     (e) => e != null && knownTypes.has(e.groupType),
   );
   if (!customElectives.every(isValidCustomElective)) return null;
+
+  // Match the picker, including imported custom courses and the OE-only project.
+  // A stale ID would otherwise count as a choice and block registration lookup.
+  const options = buildOptionsByType(customElectives);
+  const selections: UserElectiveSelections = {};
+  for (const type of electiveTypes) {
+    const id = data.selections?.[type];
+    if (id && options[type].some((option) => option.id === id)) selections[type] = id;
+  }
 
   const showRoom = data.showRoom === true;
   const tileLabel: TileLabelMode = data.tileLabel === "code" ? "code" : "abbreviation";
@@ -264,38 +268,34 @@ export function useTimetable() {
    * whatever still applies without silently marking setup complete on a
    * config that would leave most of the grid empty.
    */
-  const importSettings = useCallback((jsonString: string): boolean => {
-    try {
-      const parsed = parseTimetableExport(jsonString);
-      if (!parsed) return false;
-      const { selections, customElectives, showRoom, tileLabel, usable } = parsed;
+  const importSettings = useCallback(
+    (jsonString: string): boolean => {
+      try {
+        const parsed = parseTimetableExport(jsonString);
+        if (!parsed) return false;
 
-      setSelections(selections);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(selections));
-      customElectivesRef.current = customElectives;
-      setCustomElectives(customElectives);
-      localStorage.setItem(CUSTOM_ELECTIVES_KEY, JSON.stringify(customElectives));
+        setSelections(parsed.selections);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.selections));
+        commitCustomElectives(parsed.customElectives);
+        setShowRoom(parsed.showRoom);
+        setTileLabel(parsed.tileLabel);
 
-      setShowRoomState(showRoom);
-      localStorage.setItem(SHOW_ROOM_KEY, showRoom ? "1" : "0");
-
-      setTileLabelState(tileLabel);
-      localStorage.setItem(TILE_LABEL_KEY, tileLabel);
-
-      // A backup that carried nothing usable for this semester leaves the
-      // user at the setup modal rather than an empty timetable.
-      if (usable) {
-        localStorage.setItem(SETUP_DONE_KEY, "1");
-      } else {
-        localStorage.removeItem(SETUP_DONE_KEY);
+        // A backup that carried nothing usable for this semester leaves the
+        // user at the setup modal rather than an empty timetable.
+        if (parsed.usable) {
+          localStorage.setItem(SETUP_DONE_KEY, "1");
+        } else {
+          localStorage.removeItem(SETUP_DONE_KEY);
+        }
+        setIsSetupComplete(parsed.usable);
+        return true;
+      } catch (error) {
+        console.error("Failed to import settings:", error);
+        return false;
       }
-      setIsSetupComplete(usable);
-      return true;
-    } catch (error) {
-      console.error("Failed to import settings:", error);
-      return false;
-    }
-  }, []);
+    },
+    [commitCustomElectives, setShowRoom, setTileLabel],
+  );
 
   return {
     selections,
