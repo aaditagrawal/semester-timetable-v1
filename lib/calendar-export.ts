@@ -10,13 +10,15 @@ import {
   weekSchedule,
   timeSlots,
   days,
-  Day,
-  Course,
+  type Day,
+  type Course,
   courses,
+  type ElectiveOption,
+  type ElectiveType,
+  electiveGroups,
   isStudentProject,
 } from "@/lib/timetable-data";
-import { UserElectiveSelections, CustomElective } from "@/lib/hooks/use-timetable";
-import { ElectiveOption, ElectiveType, electiveGroups } from "@/lib/timetable-data";
+import type { UserElectiveSelections, CustomElective } from "@/lib/hooks/use-timetable";
 
 // Generate a unique ID for each event
 function generateUID(): string {
@@ -42,13 +44,18 @@ function formatICSDateTime(date: Date, time: string): string {
   return `${formatICSDate(date)}T${formatICSTime(time)}`;
 }
 
+// DTSTAMP is an instant in UTC, unlike the local class times (RFC 5545 §3.8.7.2).
+export function formatICSStamp(date: Date): string {
+  return date.toISOString().replace(/[-:]|\.\d{3}/g, "");
+}
+
 // Escape special characters in ICS format
-function escapeICS(text: string): string {
+export function escapeICS(text: string): string {
   return text
     .replace(/\\/g, "\\\\")
     .replace(/;/g, "\\;")
     .replace(/,/g, "\\,")
-    .replace(/\n/g, "\\n");
+    .replace(/\r\n|\r|\n/g, "\\n");
 }
 
 // Get day offset from Monday (0 = Monday, 1 = Tuesday, etc.)
@@ -81,7 +88,7 @@ function getElectiveOptions(
 }
 
 // Get selected elective for a type
-function getSelectedElective(
+export function getSelectedElective(
   type: ElectiveType,
   selections: UserElectiveSelections,
   customElectives: CustomElective[],
@@ -225,6 +232,7 @@ export function generateICS(
   lines.push("END:VTIMEZONE");
 
   // Generate events
+  const stamp = formatICSStamp(new Date());
   for (const event of events) {
     const dayOffset = getDayOffset(event.day);
     const eventDate = getNextWeekday(options.semesterStartDate, dayOffset);
@@ -232,7 +240,7 @@ export function generateICS(
 
     lines.push("BEGIN:VEVENT");
     lines.push(`UID:${generateUID()}`);
-    lines.push(`DTSTAMP:${formatICSDateTime(new Date(), "00:00")}`);
+    lines.push(`DTSTAMP:${stamp}`);
     lines.push(`DTSTART;TZID=Asia/Kolkata:${formatICSDateTime(eventDate, event.startTime)}`);
     lines.push(`DTEND;TZID=Asia/Kolkata:${formatICSDateTime(eventDate, event.endTime)}`);
     lines.push(`SUMMARY:${escapeICS(event.summary)}`);

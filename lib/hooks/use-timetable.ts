@@ -4,11 +4,11 @@ import { z } from "zod";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   electiveGroups,
-  ElectiveOption,
-  ElectiveGroup,
-  ElectiveType,
+  type ElectiveOption,
+  type ElectiveGroup,
+  type ElectiveType,
   electiveTypes,
-  LabBatch,
+  type LabBatch,
 } from "@/lib/timetable-data";
 import { buildOptionIndex, buildOptionsByType, resolveSelections } from "@/lib/elective-index";
 
@@ -54,6 +54,37 @@ export interface TimetableExport {
   /** Display preference; absent in older backups, which fall back to abbreviation. */
   tileLabel?: TileLabelMode;
   exportedAt: string;
+}
+
+/** Validate a backup before changing either React state or local storage. */
+export function parseTimetableExport(jsonString: string) {
+  // SAFETY: this names the expected shape only. Check each field before using it.
+  const data = JSON.parse(jsonString) as TimetableExport;
+  if (data?.version !== 1 && data?.version !== EXPORT_VERSION) {
+    console.error("Unsupported export version");
+    return null;
+  }
+
+  const knownTypes = new Set<string>(electiveTypes);
+  if (data.customElectives != null && !Array.isArray(data.customElectives)) return null;
+  const customElectives = (data.customElectives ?? []).filter(
+    (e) => e != null && knownTypes.has(e.groupType),
+  );
+  if (!customElectives.every(isValidCustomElective)) return null;
+
+  // Match the picker, including imported custom courses and the OE-only project.
+  // A stale ID would otherwise count as a choice and block registration lookup.
+  const options = buildOptionsByType(customElectives);
+  const selections: UserElectiveSelections = {};
+  for (const type of electiveTypes) {
+    const id = data.selections?.[type];
+    if (id && options[type].some((option) => option.id === id)) selections[type] = id;
+  }
+
+  const showRoom = data.showRoom === true;
+  const tileLabel: TileLabelMode = data.tileLabel === "code" ? "code" : "abbreviation";
+  const usable = Object.keys(selections).length > 0;
+  return { selections, customElectives, showRoom, tileLabel, usable };
 }
 
 /**
@@ -237,69 +268,34 @@ export function useTimetable() {
    * whatever still applies without silently marking setup complete on a
    * config that would leave most of the grid empty.
    */
-  const importSettings = useCallback((jsonString: string): boolean => {
-    try {
-      // SAFETY: the file is whatever the user handed us, so this names the
-      // shape we are looking for rather than one we have checked. Nothing below
-      // trusts it: the version is compared against the two we accept, the
-      // selections are read basket by basket out of `electiveTypes` (so keys
-      // this semester does not have are dropped rather than copied through),
-      // custom electives are filtered against the same list, and both display
-      // preferences are decided by equality against a known value.
-      const data = JSON.parse(jsonString) as TimetableExport;
+  const importSettings = useCallback(
+    (jsonString: string): boolean => {
+      try {
+        const parsed = parseTimetableExport(jsonString);
+        if (!parsed) return false;
 
-      if (data.version !== 1 && data.version !== EXPORT_VERSION) {
-        console.error("Unsupported export version");
+        setSelections(parsed.selections);
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed.selections));
+        commitCustomElectives(parsed.customElectives);
+        setShowRoom(parsed.showRoom);
+        setTileLabel(parsed.tileLabel);
+
+        // A backup that carried nothing usable for this semester leaves the
+        // user at the setup modal rather than an empty timetable.
+        if (parsed.usable) {
+          localStorage.setItem(SETUP_DONE_KEY, "1");
+        } else {
+          localStorage.removeItem(SETUP_DONE_KEY);
+        }
+        setIsSetupComplete(parsed.usable);
+        return true;
+      } catch (error) {
+        console.error("Failed to import settings:", error);
         return false;
       }
-
-      const knownTypes = new Set<string>(electiveTypes);
-
-      // Walking the baskets this semester has, rather than the payload's keys,
-      // is what filters a v1 backup down: PE-1/PE-2/FC-2 simply have nothing to
-      // read them into.
-      const selections: UserElectiveSelections = {};
-      for (const type of electiveTypes) {
-        const id = data.selections?.[type];
-        const parsedId = z.string().min(1).safeParse(id);
-        if (parsedId.success) selections[type] = parsedId.data;
-      }
-
-      if (data.customElectives != null && !Array.isArray(data.customElectives)) return false;
-      const customElectives = (data.customElectives ?? []).filter(
-        (e) => e != null && knownTypes.has(e.groupType),
-      );
-      if (!customElectives.every(isValidCustomElective)) return false;
-
-      setSelections(selections);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(selections));
-      customElectivesRef.current = customElectives;
-      setCustomElectives(customElectives);
-      localStorage.setItem(CUSTOM_ELECTIVES_KEY, JSON.stringify(customElectives));
-
-      const showRoom = data.showRoom === true;
-      setShowRoomState(showRoom);
-      localStorage.setItem(SHOW_ROOM_KEY, showRoom ? "1" : "0");
-
-      const tileLabel: TileLabelMode = data.tileLabel === "code" ? "code" : "abbreviation";
-      setTileLabelState(tileLabel);
-      localStorage.setItem(TILE_LABEL_KEY, tileLabel);
-
-      // A backup that carried nothing usable for this semester leaves the
-      // user at the setup modal rather than an empty timetable.
-      const usable = Object.keys(selections).length > 0;
-      if (usable) {
-        localStorage.setItem(SETUP_DONE_KEY, "1");
-      } else {
-        localStorage.removeItem(SETUP_DONE_KEY);
-      }
-      setIsSetupComplete(usable);
-      return true;
-    } catch (error) {
-      console.error("Failed to import settings:", error);
-      return false;
-    }
-  }, []);
+    },
+    [commitCustomElectives, setShowRoom, setTileLabel],
+  );
 
   return {
     selections,
